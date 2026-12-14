@@ -1,0 +1,47 @@
+# The control plane only. The worker runs on the machine with the GPU - natively during
+# development (simplest CUDA access), or as its own container once you containerise it in
+# week 11.
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: inferno
+      POSTGRES_PASSWORD: inferno
+      POSTGRES_DB: inferno
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U inferno"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    environment:
+      INFERNO_DATABASE_URL: postgresql+psycopg://inferno:inferno@db:5432/inferno
+      INFERNO_WORKER_TOKEN: ${INFERNO_WORKER_TOKEN:-dev-token}
+      INFERNO_CORS_ORIGINS: http://localhost:5173,http://localhost:8080
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - inferno-data:/data
+
+  web:
+    build:
+      context: ./frontend
+    ports:
+      - "8080:80"
+    depends_on:
+      - api
+
+volumes:
+  pgdata:
+  inferno-data:

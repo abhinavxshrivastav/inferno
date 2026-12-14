@@ -1,0 +1,22 @@
+# The control plane image: no torch, no CUDA, no ONNX Runtime - a few tens of MB rather
+# than the ~10 GB a GPU runtime image needs. That is the point of keeping inference out
+# of the API process.
+FROM python:3.12-slim
+
+ENV PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    INFERNO_DATA_DIR=/data \
+    INFERNO_CACHE_DIR=/data/cache
+
+WORKDIR /app
+
+COPY pyproject.toml README.md ./
+COPY src ./src
+
+RUN pip install --no-cache-dir ".[api]" \
+    && mkdir -p /data
+
+EXPOSE 8000
+
+# Uvicorn directly rather than through the CLI: one less process in the container.
+CMD ["uvicorn", "inferno.api.main:app", "--host", "0.0.0.0", "--port", "8000"]

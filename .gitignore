@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.coverage
+
+# Node
+node_modules/
+frontend/dist/
+
+# Inferno data: never commit models, exports or engines - they are large and
+# machine-specific (a TensorRT engine only runs on the GPU + TRT version that built it).
+data/
+*.onnx
+*.plan
+*.engine
+*.pt
+*.pth
+*.npz
+inferno.db
+.cache/
+
+# Results: small JSON summaries ARE committed (see results/README.md),
+# raw per-iteration dumps are not.
+results/raw/
+
+# Local env
+.env
+*.log
