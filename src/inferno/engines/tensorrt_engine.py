@@ -91,9 +91,25 @@ class TensorRTEngine(InferenceEngine):
         network = builder.create_network(flags)
 
         parser = trt.OnnxParser(network, logger)
-        if not parser.parse(onnx_path.read_bytes()):
+        # parse_from_file, not parse(bytes): the file path is how TensorRT resolves weights
+        # that live *outside* the .onnx file. Exporters move large initializers into a
+        # sibling data file, and a parser handed only the bytes has no directory to look
+        # in - it then fails on the first such weight with a message that blames the
+        # tensor rather than the missing file.
+        if hasattr(parser, "parse_from_file"):
+            parsed = parser.parse_from_file(str(onnx_path))
+        else:  # pragma: no cover - very old TensorRT
+            parsed = parser.parse(onnx_path.read_bytes())
+        if not parsed:
+            from inferno.models.export import describe_onnx
+
             errors = [str(parser.get_error(i)) for i in range(parser.num_errors)]
-            raise RuntimeError("TensorRT could not parse the ONNX graph:\n" + "\n".join(errors))
+            raise RuntimeError(
+                "TensorRT could not parse the ONNX graph:\n"
+                + "\n".join(errors)
+                + f"\n{describe_onnx(onnx_path)}"
+                + f"\n[tensorrt {trt.__version__}]"
+            )
 
         config = builder.create_builder_config()
         config.set_memory_pool_limit(

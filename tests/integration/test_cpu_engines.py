@@ -54,6 +54,29 @@ def test_onnx_export_matches_pytorch_and_both_engines_agree(tmp_path, isolated_s
     assert sweep.recommendation.chosen is not None
 
 
+def test_export_is_one_self_contained_file(isolated_settings):
+    """No external weights file.
+
+    PyTorch's dynamo exporter splits weights into a sibling `.onnx.data` by default. That
+    broke TensorRT on a real run (it is handed bytes, not a directory, so it cannot find
+    them), and it silently breaks every path that moves the model as a single file: API
+    upload, worker download, artifact cache identity.
+    """
+    import onnx
+
+    from inferno.models.export import ensure_onnx
+
+    artifact = ensure_onnx(model_ref("resnet18", pretrained=False))
+    model = onnx.load(str(artifact.path), load_external_data=False)
+    external = [
+        i.name
+        for i in model.graph.initializer
+        if i.data_location == onnx.TensorProto.EXTERNAL
+    ]
+    assert external == [], f"weights left outside the file: {external[:5]}"
+    assert list(artifact.path.parent.glob("*.onnx.data")) == []
+
+
 def test_reference_pass_writes_outputs_once_and_is_reused(tmp_path, isolated_settings):
     ref = model_ref("resnet18", pretrained=False)
     first = ensure_reference(ref, batch_size=1, device="cpu", workdir=tmp_path)

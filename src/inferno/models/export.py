@@ -8,6 +8,8 @@ PyTorch's outputs is not a faster model, it is a different model.
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import time
 from dataclasses import dataclass, field
@@ -65,6 +67,85 @@ def onnx_input_spec(path: Path) -> tuple[str, tuple[int, ...], str]:
     return inp.name, tuple(shape), dtype
 
 
+def inline_external_data(path: Path) -> dict:
+    """Fold a split export back into a single self-contained .onnx file.
+
+    PyTorch's dynamo exporter writes the graph and the weights separately: a small .onnx
+    next to a large `.onnx.data`. That is the right default for multi-gigabyte models, and
+    wrong for everything Inferno does with the file afterwards:
+
+    * **Portability.** A model registered through the API, downloaded by a worker on
+      another machine, or copied into a cache is one file. The weights file does not
+      travel with it, and the model silently becomes unloadable.
+    * **Identity.** Artifacts are cached by the SHA-256 of the .onnx, and the TensorRT
+      engine cache keys on that hash. With the weights outside, the hash describes the
+      *architecture* only - two models with identical structure and different weights
+      could share a cache entry, and a run would benchmark the wrong network.
+    * **Parsers.** A reader given only the bytes has no directory in which to find the
+      weights, and fails on the first external tensor.
+
+    Models above the 2 GB protobuf limit cannot be inlined; those keep external data, and
+    every reader here is path-aware so they still work.
+    """
+    import onnx
+    from onnx.external_data_helper import convert_model_from_external_data
+
+    model = onnx.load(str(path), load_external_data=False)
+    sidecars = {
+        entry.value
+        for init in model.graph.initializer
+        if init.data_location == onnx.TensorProto.EXTERNAL
+        for entry in init.external_data
+        if entry.key == "location"
+    }
+    if not sidecars:
+        return {"external_data": False}
+
+    model = onnx.load(str(path))  # now with the weights resolved from the sidecar
+    convert_model_from_external_data(model)  # clears the flags so the save writes inline
+    try:
+        onnx.save_model(model, str(path))
+    except Exception as exc:  # over the protobuf limit: keep the split layout
+        return {"external_data": True, "inlined": False, "reason": str(exc)[:160]}
+
+    for name in sidecars:
+        (path.parent / name).unlink(missing_ok=True)
+    return {"external_data": True, "inlined": True, "sidecars": sorted(sidecars)}
+
+
+def describe_onnx(path: Path) -> str:
+    """A one-line description of a graph, for when a runtime refuses to load it.
+
+    A parser error like "failed to import initializer fc.bias" is almost never about that
+    tensor: it is about how the file stores weights (external data it cannot find, a dtype
+    it does not support, an IR version it does not know). Printing those facts next to the
+    error turns a web search into a diagnosis.
+    """
+    try:
+        import onnx
+
+        model = onnx.load(str(path), load_external_data=False)
+        inits = model.graph.initializer
+        external = [i.name for i in inits if i.data_location == onnx.TensorProto.EXTERNAL]
+        empty = [
+            i.name
+            for i in inits
+            if i.data_location != onnx.TensorProto.EXTERNAL
+            and not i.raw_data
+            and not (i.float_data or i.int32_data or i.int64_data or i.double_data)
+        ]
+        return (
+            f"[graph: ir_version={model.ir_version} "
+            f"opset={[o.version for o in model.opset_import]} "
+            f"producer={model.producer_name} {model.producer_version} "
+            f"initializers={len(inits)} dtypes={sorted({i.data_type for i in inits})} "
+            f"external={len(external)}{external[:3]} empty={len(empty)}{empty[:3]} "
+            f"size={path.stat().st_size / 1024**2:.1f} MB]"
+        )
+    except Exception as exc:  # the diagnostic must never replace the original error
+        return f"[could not inspect {path}: {type(exc).__name__}: {exc}]"
+
+
 def _export_from_torch(ref: ModelRef, out_path: Path, opset: int) -> dict:
     import torch
 
@@ -82,23 +163,35 @@ def _export_from_torch(ref: ModelRef, out_path: Path, opset: int) -> dict:
 
     t0 = time.perf_counter()
     exporter = "dynamo"
+    chatter = io.StringIO()
     try:
         # The dynamo exporter (torch.export based) is the default from PyTorch 2.9 and
         # traces symbolically instead of recording one concrete run. It needs onnxscript.
-        torch.onnx.export(model, (dummy,), str(out_path), dynamo=True, **kwargs)
+        #
+        # Its progress output contains emoji, which a non-UTF-8 console (Windows cp1252)
+        # cannot encode - the exporter then dies with a UnicodeEncodeError and we would
+        # quietly fall back to the other exporter. That is far worse than it sounds: the
+        # same code would produce a *different graph* on Windows than on Linux, so a
+        # benchmark run on one machine would not be comparable to the other. Capturing its
+        # output keeps the choice of exporter a decision, not an accident of the terminal.
+        with contextlib.redirect_stdout(chatter), contextlib.redirect_stderr(chatter):
+            torch.onnx.export(model, (dummy,), str(out_path), dynamo=True, **kwargs)
     except Exception as exc:
         # Fall back to the legacy TorchScript tracer: deprecated, but it still handles
         # models the dynamo path rejects. Tracing freezes data-dependent control flow, so
         # the exporter used is recorded with the artifact.
         exporter = f"torchscript (dynamo failed: {type(exc).__name__}: {str(exc)[:120]})"
-        torch.onnx.export(model, (dummy,), str(out_path), dynamo=False, **kwargs)
+        with contextlib.redirect_stdout(chatter), contextlib.redirect_stderr(chatter):
+            torch.onnx.export(model, (dummy,), str(out_path), dynamo=False, **kwargs)
     export_ms = (time.perf_counter() - t0) * 1000
 
     import onnx
 
+    # Before anything else reads it: make the file stand on its own (see inline_external_data).
+    packaging = inline_external_data(out_path)
     onnx.checker.check_model(str(out_path))
 
-    details = {"exporter": exporter, "export_ms": export_ms, "opset": opset}
+    details = {"exporter": exporter, "export_ms": export_ms, "opset": opset, **packaging}
     details.update(_parity_check(model, out_path, ref))
     return details
 
