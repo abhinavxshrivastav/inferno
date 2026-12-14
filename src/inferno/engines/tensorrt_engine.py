@@ -64,6 +64,24 @@ class TensorRTEngine(InferenceEngine):
         return True, f"tensorrt {trt.__version__}"
 
     # -- build -------------------------------------------------------------
+    def _wants_strong_typing(self, trt) -> bool:
+        """Should this run build a strongly typed network from a typed graph?
+
+        Only FP16 needs the decision. TensorRT 11 removed `BuilderFlag.FP16` altogether,
+        so there strong typing is the only route; on TensorRT 10 both exist and we still
+        prefer it, so results do not change meaning when the library is upgraded.
+        """
+        if self.cfg.precision is not Precision.FP16:
+            return False
+        if hasattr(trt.NetworkDefinitionCreationFlag, "STRONGLY_TYPED"):
+            return True
+        if hasattr(trt.BuilderFlag, "FP16"):  # pragma: no cover - TensorRT 8.x
+            return False
+        raise RuntimeError(
+            f"tensorrt {trt.__version__} offers neither a STRONGLY_TYPED network nor "
+            "BuilderFlag.FP16, so this build cannot produce an FP16 engine"
+        )
+
     def _cache_key(self, onnx_sha: str, profile: tuple[int, int, int]) -> str:
         import tensorrt as trt
         import torch
@@ -78,7 +96,9 @@ class TensorRTEngine(InferenceEngine):
         ]
         return hashlib.sha256("|".join(parts).encode()).hexdigest()[:24]
 
-    def _build_plan(self, onnx_path: Path, profile: tuple[int, int, int]) -> bytes:
+    def _build_plan(
+        self, onnx_path: Path, profile: tuple[int, int, int], strongly_typed: bool
+    ) -> bytes:
         import tensorrt as trt
 
         cfg = self.cfg
@@ -88,6 +108,8 @@ class TensorRTEngine(InferenceEngine):
         flags = 0
         if int(trt.__version__.split(".")[0]) < 10:  # pragma: no cover - legacy TRT
             flags = 1 << int(trt.NetworkDefinitionCreationFlag.EXPLICIT_BATCH)
+        if strongly_typed:
+            flags |= 1 << int(trt.NetworkDefinitionCreationFlag.STRONGLY_TYPED)
         network = builder.create_network(flags)
 
         parser = trt.OnnxParser(network, logger)
@@ -115,13 +137,21 @@ class TensorRTEngine(InferenceEngine):
         config.set_memory_pool_limit(
             trt.MemoryPoolType.WORKSPACE, cfg.trt_workspace_mb * 1024 * 1024
         )
-        if cfg.precision is Precision.FP16:
+        if strongly_typed:
+            # Precision is fixed by the graph's own tensor types; the builder may not
+            # override it, so the precision flags are not just unnecessary here - setting
+            # one is an error. This is the stricter and more honest mode: the engine runs
+            # exactly the precision the ONNX declares, which is the same graph ONNX
+            # Runtime was given, so the two are genuinely comparable.
+            pass
+        elif cfg.precision is Precision.FP16:  # pragma: no cover - TensorRT 10 and older
             config.set_flag(trt.BuilderFlag.FP16)
-        # TF32 is ON by default in TensorRT. Strict FP32 means clearing it.
-        if cfg.precision is Precision.TF32:
-            config.set_flag(trt.BuilderFlag.TF32)
-        else:
-            config.clear_flag(trt.BuilderFlag.TF32)
+        if not strongly_typed:
+            # TF32 is ON by default in TensorRT. Strict FP32 means clearing it.
+            if cfg.precision is Precision.TF32:
+                config.set_flag(trt.BuilderFlag.TF32)
+            else:
+                config.clear_flag(trt.BuilderFlag.TF32)
 
         lo, opt, hi = profile
         shape = cfg.model.input_shape
@@ -164,11 +194,23 @@ class TensorRTEngine(InferenceEngine):
         self._trt, self._torch = trt, torch
         t0 = time.perf_counter()
 
-        # TensorRT applies precision itself via builder flags, so it always starts from
-        # the FP32 graph: converting the ONNX to FP16 first would hide layers from it.
         profile = cfg.trt_profile or (cfg.batch_size, cfg.batch_size, cfg.batch_size)
+        strongly_typed = self._wants_strong_typing(trt)
+        # Where the precision comes from depends on the TensorRT generation:
+        #
+        #   TensorRT <= 10  "weakly typed": feed it the FP32 graph and set BuilderFlag.FP16,
+        #                   after which the builder chooses per layer what to run in half
+        #                   precision - fast, but what actually ran is the builder's call.
+        #   TensorRT 11     those precision flags are gone. A network is built strongly
+        #                   typed from a graph that already declares its own dtypes, so the
+        #                   FP16 run means feeding it the FP16 ONNX.
+        #
+        # The second is better for a benchmark regardless of which TensorRT you have: ONNX
+        # Runtime gets that exact same FP16 graph, so the two engines are running the same
+        # arithmetic rather than each applying its own downcasting policy.
+        graph_precision = Precision.FP16 if strongly_typed else Precision.FP32
         artifact = ensure_onnx(
-            cfg.model, precision=Precision.FP32, batch_sizes=(profile[0], profile[2])
+            cfg.model, precision=graph_precision, batch_sizes=(profile[0], profile[2])
         )
 
         key = self._cache_key(artifact.sha256, profile)
@@ -181,7 +223,7 @@ class TensorRTEngine(InferenceEngine):
             build_ms = 0.0
         else:
             build_start = time.perf_counter()
-            plan = self._build_plan(artifact.path, profile)
+            plan = self._build_plan(artifact.path, profile, strongly_typed)
             build_ms = (time.perf_counter() - build_start) * 1000
             plan_path.write_bytes(plan)
 
@@ -220,6 +262,8 @@ class TensorRTEngine(InferenceEngine):
             cache_hit=cache_hit,
             details={
                 "profile_min_opt_max": list(profile),
+                "strongly_typed": strongly_typed,
+                "graph_precision": str(graph_precision),
                 "engine_bytes": len(plan),
                 "onnx": str(artifact.path),
                 "load_ms": total_ms - build_ms,
