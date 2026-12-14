@@ -231,6 +231,23 @@ def _print_report(sweep) -> None:
             console.print(f"  - {line}")
 
 
+@app.command("import")
+def import_results(
+    path: Annotated[Path, typer.Argument(help="A sweep JSON written by `inferno bench`")],
+) -> None:
+    """Load results measured elsewhere (a cloud GPU, say) into the dashboard's database."""
+    from inferno.ingest import import_sweep
+
+    summary = import_sweep(Path(path))
+    table = Table(title="Imported")
+    table.add_column("field")
+    table.add_column("value", overflow="fold")
+    for key, value in summary.items():
+        table.add_row(key, str(value))
+    console.print(table)
+    console.print(f"open: [bold]/benchmarks/{summary['job_id']}[/] in the dashboard")
+
+
 @app.command()
 def api(
     host: str = typer.Option("127.0.0.1"),
