@@ -77,6 +77,46 @@ def test_export_is_one_self_contained_file(isolated_settings):
     assert list(artifact.path.parent.glob("*.onnx.data")) == []
 
 
+def test_fp16_graph_is_the_one_both_gpu_engines_can_consume(isolated_settings):
+    """The FP16 export is the single input to two different GPU paths.
+
+    ONNX Runtime runs it directly, and since TensorRT 11 removed the FP16 builder flag,
+    TensorRT builds a *strongly typed* network from this same graph - precision comes from
+    the file, not from a builder hint. That makes these properties load-bearing, and they
+    are checkable on a CPU even though neither GPU path is:
+
+    * weights really are FP16, or nothing was converted;
+    * inputs and outputs stay FP32 (`keep_io_types`), so every engine is handed the
+      identical float32 batch and only the internal compute precision differs;
+    * no external weights file, which is what broke the TensorRT parser once already.
+    """
+    import onnx
+
+    from inferno.core.config import Precision
+    from inferno.models.export import ensure_onnx
+
+    ref = model_ref("resnet18", pretrained=False)
+    fp32 = ensure_onnx(ref, precision=Precision.FP32)
+    fp16 = ensure_onnx(ref, precision=Precision.FP16)
+    onnx.checker.check_model(str(fp16.path))
+
+    model = onnx.load(str(fp16.path), load_external_data=False)
+    initializers = model.graph.initializer
+    assert [i.name for i in initializers if i.data_location == onnx.TensorProto.EXTERNAL] == []
+    assert onnx.TensorProto.FLOAT16 in {i.data_type for i in initializers}
+
+    free_inputs = {i.name for i in initializers}
+    boundary = [t for t in (*model.graph.input, *model.graph.output) if t.name not in free_inputs]
+    assert boundary, "graph has no free inputs or outputs"
+    for tensor in boundary:
+        assert tensor.type.tensor_type.elem_type == onnx.TensorProto.FLOAT, (
+            f"{tensor.name} is not FP32; engines would receive different inputs"
+        )
+
+    # Half-precision weights: the file should be far smaller, not marginally so.
+    assert fp16.path.stat().st_size < fp32.path.stat().st_size * 0.75
+
+
 def test_reference_pass_writes_outputs_once_and_is_reused(tmp_path, isolated_settings):
     ref = model_ref("resnet18", pretrained=False)
     first = ensure_reference(ref, batch_size=1, device="cpu", workdir=tmp_path)
