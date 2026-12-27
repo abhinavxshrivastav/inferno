@@ -1,7 +1,7 @@
 # Learning guide: GPUs, ONNX and TensorRT, beginner to advanced
 
-Everything you need to understand the code in this repository, and to defend it in an
-interview. Each section goes from the mental model to the details that actually bite.
+Everything you need to understand and extend the code in this repository. Each section
+goes from the mental model to the details that actually bite.
 
 Read §1 and §2 before touching anything. The rest is written to be read *while* building -
 each block names the week of [ROADMAP.md](ROADMAP.md) where you will need it.

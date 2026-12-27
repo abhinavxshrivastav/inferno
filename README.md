@@ -82,6 +82,8 @@ worker runs on whatever machine has the GPU. See [docs/DESIGN.md](docs/DESIGN.md
 
 | | |
 |---|---|
+| [docs/EXPLAINED.md](docs/EXPLAINED.md) | **Start here** — the whole project from zero: architecture, every design choice, limitations, design FAQ |
+| [docs/STATUS.md](docs/STATUS.md) | Where the project stands, measured results, decisions, what's next |
 | [docs/SETUP.md](docs/SETUP.md) | Windows → WSL2 → CUDA → your first benchmark |
 | [docs/CLOUD_GPU.md](docs/CLOUD_GPU.md) | No NVIDIA GPU on hand? Run the sweep on a borrowed one |
 | [docs/METHODOLOGY.md](docs/METHODOLOGY.md) | How every number is measured, and what it does not mean |

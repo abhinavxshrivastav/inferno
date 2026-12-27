@@ -1,9 +1,9 @@
-﻿"""Database schema.
+"""Database schema.
 
 Shape of the data: a model has many benchmark jobs, a job has many runs (one per cell of
 the matrix), and a run has one bulky series row.
 
-Column choices worth defending in an interview:
+Column choices worth explaining:
 
 * **Typed columns for anything you filter, sort or chart on** (latency, throughput,
   memory); **JSON for things whose shape will keep changing** (the spec, the environment

@@ -31,3 +31,7 @@ results/raw/
 # Local env
 .env
 *.log
+
+# Personal working notes: career material, study plan, scratch thinking.
+# Never committed - the public repo is documentation, not a portfolio diary.
+notes/

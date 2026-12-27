@@ -157,5 +157,4 @@ cd frontend && npm install && npm run dev      # http://localhost:5173
   Diffusion…) - Inferno warns when the GPU is not idle at the start of a run, because a
   device-level memory measurement is only meaningful on an idle device;
 - treat a run flagged **noisy** (latency CV above 5%) or **throttling** as a draft;
-- read [METHODOLOGY.md](METHODOLOGY.md) before putting any of these numbers in a README,
-  a report, or a resume.
+- read [METHODOLOGY.md](METHODOLOGY.md) before publishing any of these numbers.

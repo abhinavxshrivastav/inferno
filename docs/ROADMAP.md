@@ -21,7 +21,7 @@ a project with real GPU results behind it.
 ## Week by week (~12 h/week)
 
 Each week: **learn → read the code → write the exercise → ship something**. Keep a
-`docs/journal.md`; the notes become interview answers.
+`docs/journal.md`; the notes are where the reasoning gets recorded.
 
 | Week | Focus | Read | Exercise (you write it) | Ships |
 |---|---|---|---|---|
@@ -36,7 +36,7 @@ Each week: **learn → read the code → write the exercise → ship something**
 | 9 | Serving benchmark | LEARNING §6 | Triton in Docker with your TRT engine; dynamic batching on/off; concurrency sweep → latency/throughput curve | M7 |
 | 10 | Dashboard v2 | `frontend/` | History across jobs, compare two jobs, regression detection ("12% slower than last week"), server-sent events for live progress | UI v2 |
 | 11 | Deploy | DESIGN.md | GPU worker container; control plane on a free tier; optional cloud-GPU cross-hardware run; CI polish | live demo |
-| 12 | The story | - | Blog post, 2-minute video, resume bullets with *your* measured numbers, drill LEARNING §7 | M8 |
+| 12 | Write-up | - | Blog post and a 2-minute demo video, built on *your* measured numbers | M8 |
 
 **If you slip**, cut from weeks 8–10. Never cut week 4 (methodology) or week 12 (the story):
 one is why the numbers are trustworthy, the other is why anyone hears about them.

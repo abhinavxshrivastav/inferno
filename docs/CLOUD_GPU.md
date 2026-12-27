@@ -40,9 +40,9 @@ export INFERNO_WORKER_TOKEN=...        # must match the API's
 inferno worker --name kaggle-t4
 ```
 
-This is worth doing once for the story it tells in an interview - one dashboard, several
-GPUs, jobs routed to whichever worker matches - but the notebook is the right tool for
-simply collecting results.
+This is the architecture working as designed - one dashboard, several GPUs, jobs routed to
+whichever worker matches - but the notebook is the right tool for simply collecting
+results.
 
 ## Reading results from borrowed hardware
 
